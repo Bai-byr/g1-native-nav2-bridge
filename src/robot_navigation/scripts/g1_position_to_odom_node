@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+
+import math
+import os
+import sys
+
+import rclpy
+from geometry_msgs.msg import Quaternion, TransformStamped
+from nav_msgs.msg import Odometry
+from rclpy.node import Node
+from tf2_ros import TransformBroadcaster
+
+
+class G1PositionToOdomNode(Node):
+    def __init__(self):
+        super().__init__("g1_position_to_odom")
+        self.position_source = str(
+            self.declare_parameter("position_source", "sdk").value
+        ).lower()
+        self.input_topic = self.declare_parameter("input_topic", "/hal/position").value
+        self.odom_topic = self.declare_parameter("odom_topic", "/odom").value
+        self.legacy_odom_topic = self.declare_parameter("legacy_odom_topic", "").value
+        self.odom_frame = self.declare_parameter("odom_frame", "odom").value
+        self.base_frame = self.declare_parameter("base_frame", "base_link").value
+        self.pose_fields = str(
+            self.declare_parameter("pose_fields", "odom").value
+        ).lower()
+        self.publish_tf = self.declare_parameter("publish_tf", True).value
+        self.sdk_poll_rate_hz = float(
+            self.declare_parameter("sdk_poll_rate_hz", 20.0).value
+        )
+        self.min_position_confidence = float(
+            self.declare_parameter("min_position_confidence", 1.0).value
+        )
+
+        self.odom_pub = self.create_publisher(Odometry, self.odom_topic, 20)
+        self.legacy_odom_pub = None
+        if self.legacy_odom_topic:
+            self.legacy_odom_pub = self.create_publisher(Odometry, self.legacy_odom_topic, 20)
+
+        self.tf_broadcaster = TransformBroadcaster(self) if self.publish_tf else None
+        self.position_sub = None
+        self.sdk_timer = None
+        self.slam = None
+        self.sdk_error_reported = False
+        self.sdk_sample_received = False
+
+        if self.position_source == "sdk":
+            from a2d_sdk.robot import Slam
+
+            self.slam = Slam()
+            self.sdk_timer = self.create_timer(
+                1.0 / max(self.sdk_poll_rate_hz, 1.0), self.poll_sdk_position
+            )
+        elif self.position_source == "ros":
+            from genie_msgs.msg import Position
+
+            self.position_sub = self.create_subscription(
+                Position, self.input_topic, self.position_callback, 20
+            )
+        else:
+            raise ValueError(f"Unsupported position_source: {self.position_source}")
+
+        legacy_info = f" and {self.legacy_odom_topic}" if self.legacy_odom_topic else ""
+        self.get_logger().info(
+            f"G1 position bridge ({self.position_source}): "
+            f"{self.input_topic} -> {self.odom_topic}{legacy_info}"
+        )
+
+    @staticmethod
+    def yaw_to_quaternion(yaw):
+        q = Quaternion()
+        q.z = math.sin(yaw * 0.5)
+        q.w = math.cos(yaw * 0.5)
+        return q
+
+    @staticmethod
+    def fill_covariance(odom):
+        odom.pose.covariance = [0.0] * 36
+        odom.twist.covariance = [0.0] * 36
+        odom.pose.covariance[0] = 0.03
+        odom.pose.covariance[7] = 0.03
+        odom.pose.covariance[14] = 0.10
+        odom.pose.covariance[21] = 0.10
+        odom.pose.covariance[28] = 0.10
+        odom.pose.covariance[35] = 0.05
+        odom.twist.covariance[0] = 0.05
+        odom.twist.covariance[7] = 0.10
+        odom.twist.covariance[14] = 0.10
+        odom.twist.covariance[21] = 0.10
+        odom.twist.covariance[28] = 0.10
+        odom.twist.covariance[35] = 0.05
+
+    def poll_sdk_position(self):
+        try:
+            result = self.slam.get_chassis_position()
+            data = result[0] if isinstance(result, tuple) else result
+            if not isinstance(data, dict):
+                raise TypeError(f"Unexpected G1 SDK position result: {type(data).__name__}")
+            confidence = float(data.get("position_conf", 0.0))
+            if confidence < self.min_position_confidence:
+                if not self.sdk_error_reported:
+                    self.get_logger().warning(
+                        "G1 localization is invalid "
+                        f"(confidence={confidence:.1f}); retaining the last valid pose"
+                    )
+                    self.sdk_error_reported = True
+                return
+            self.sdk_error_reported = False
+            if not self.sdk_sample_received:
+                self.get_logger().info("Receiving G1 chassis position from SDK")
+                self.sdk_sample_received = True
+            self.publish_odom(
+                x=self.get_position_value(data, "x"),
+                y=self.get_position_value(data, "y"),
+                z=self.get_position_value(data, "z"),
+                yaw=self.get_position_value(data, "yaw"),
+                linear_speed=data.get("linear_speed", 0.0),
+                angular_speed=data.get("angular_speed", 0.0),
+            )
+        except Exception as exc:
+            if not self.sdk_error_reported:
+                self.get_logger().error(f"Failed to read G1 SDK position: {exc}")
+                self.sdk_error_reported = True
+
+    def position_callback(self, msg):
+        self.publish_odom(
+            x=self.get_position_value(msg, "x"),
+            y=self.get_position_value(msg, "y"),
+            z=self.get_position_value(msg, "z"),
+            yaw=self.get_position_value(msg, "yaw"),
+            linear_speed=msg.linear_speed,
+            angular_speed=msg.angular_speed,
+        )
+
+    def get_position_value(self, source, axis):
+        if self.pose_fields == "agv":
+            field = {
+                "x": "agv_pos_x",
+                "y": "agv_pos_y",
+                "z": "agv_pos_z",
+                "yaw": "agv_angle",
+            }[axis]
+        elif self.pose_fields == "odom":
+            field = {
+                "x": "odom_x",
+                "y": "odom_y",
+                "z": "odom_z",
+                "yaw": "odom_angle",
+            }[axis]
+        else:
+            raise ValueError(f"Unsupported pose_fields: {self.pose_fields}")
+
+        if isinstance(source, dict):
+            return source.get(field, 0.0)
+        return getattr(source, field)
+
+    def publish_odom(self, x, y, z, yaw, linear_speed, angular_speed):
+        odom = Odometry()
+        odom.header.stamp = self.get_clock().now().to_msg()
+        odom.header.frame_id = self.odom_frame
+        odom.child_frame_id = self.base_frame
+
+        odom.pose.pose.position.x = float(x)
+        odom.pose.pose.position.y = float(y)
+        odom.pose.pose.position.z = float(z)
+        odom.pose.pose.orientation = self.yaw_to_quaternion(float(yaw))
+        odom.twist.twist.linear.x = float(linear_speed)
+        odom.twist.twist.angular.z = float(angular_speed)
+        self.fill_covariance(odom)
+
+        self.odom_pub.publish(odom)
+        if self.legacy_odom_pub is not None:
+            self.legacy_odom_pub.publish(odom)
+
+        if self.tf_broadcaster is not None:
+            tf = TransformStamped()
+            tf.header = odom.header
+            tf.child_frame_id = self.base_frame
+            tf.transform.translation.x = odom.pose.pose.position.x
+            tf.transform.translation.y = odom.pose.pose.position.y
+            tf.transform.translation.z = odom.pose.pose.position.z
+            tf.transform.rotation = odom.pose.pose.orientation
+            self.tf_broadcaster.sendTransform(tf)
+
+
+def main():
+    rclpy.init()
+    node = G1PositionToOdomNode()
+    return_code = 0
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    except Exception as exc:
+        return_code = 1
+        node.get_logger().error(f"G1 position bridge failed: {exc}")
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+        # SlamCore has no teardown API and leaves non-daemon AORTA threads.
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(return_code)
+
+
+if __name__ == "__main__":
+    main()

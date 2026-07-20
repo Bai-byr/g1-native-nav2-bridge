@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+
+import math
+import socket
+import struct
+
+import rclpy
+from rclpy.node import Node
+from sensor_msgs.msg import LaserScan
+
+
+MAGIC = b"G1LS"
+
+
+class G1FrontLaserUdpScanNode(Node):
+    def __init__(self):
+        super().__init__("g1_front_laser_udp_scan")
+        self.listen_ip = self.declare_parameter("listen_ip", "0.0.0.0").value
+        self.listen_port = int(self.declare_parameter("listen_port", 45557).value)
+        self.frame_id = self.declare_parameter("frame_id", "laser").value
+        self.scan_topic = self.declare_parameter("scan_topic", "/scan").value
+        self.angle_min = float(self.declare_parameter("angle_min", -2.35619449).value)
+        self.angle_max = float(self.declare_parameter("angle_max", 2.35619449).value)
+        self.range_min = float(self.declare_parameter("range_min", 0.15).value)
+        self.range_max = float(self.declare_parameter("range_max", 50.0).value)
+        self.invalid_distance_mm = int(
+            self.declare_parameter("invalid_distance_mm", 50000).value
+        )
+        self.scan_time = float(self.declare_parameter("scan_time", 1.0 / 15.0).value)
+        self.reverse = bool(self.declare_parameter("reverse", False).value)
+
+        self.publisher = self.create_publisher(LaserScan, self.scan_topic, 10)
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.setblocking(False)
+        self.sock.bind((self.listen_ip, self.listen_port))
+        self.timer = self.create_timer(0.002, self.receive_available)
+        self.last_sequence = None
+
+        self.get_logger().info(
+            f"G1 front laser UDP scan: {self.listen_ip}:{self.listen_port} "
+            f"-> {self.scan_topic}"
+        )
+
+    def receive_available(self):
+        while True:
+            try:
+                data, _ = self.sock.recvfrom(65535)
+            except BlockingIOError:
+                return
+
+            if len(data) < 18 or not data.startswith(MAGIC):
+                continue
+
+            sequence, stamp_sec, count = struct.unpack("!IdH", data[4:18])
+            expected_len = 18 + count * 2
+            if len(data) < expected_len or count < 2:
+                continue
+
+            values = struct.unpack("!" + "H" * count, data[18:expected_len])
+            if self.reverse:
+                values = list(reversed(values))
+
+            msg = LaserScan()
+            msg.header.stamp = self.get_clock().now().to_msg()
+            msg.header.frame_id = self.frame_id
+            msg.angle_min = self.angle_min
+            msg.angle_max = self.angle_max
+            msg.angle_increment = (self.angle_max - self.angle_min) / (count - 1)
+            msg.time_increment = self.scan_time / count
+            msg.scan_time = self.scan_time
+            msg.range_min = self.range_min
+            msg.range_max = self.range_max
+            msg.ranges = []
+            for value in values:
+                distance = value / 1000.0
+                if (
+                    value != self.invalid_distance_mm
+                    and self.range_min <= distance < self.range_max
+                ):
+                    msg.ranges.append(distance)
+                else:
+                    # The G1 laser uses 50000 mm as its no-return sentinel.
+                    msg.ranges.append(math.inf)
+
+            self.publisher.publish(msg)
+            if self.last_sequence is None:
+                self.get_logger().info(
+                    f"Publishing first scan: sequence={sequence}, points={count}"
+                )
+            self.last_sequence = sequence
+
+
+def main():
+    rclpy.init()
+    node = G1FrontLaserUdpScanNode()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()

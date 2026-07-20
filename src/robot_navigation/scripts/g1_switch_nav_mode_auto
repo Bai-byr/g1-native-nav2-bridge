@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+
+import os
+import sys
+
+import rclpy
+from rclpy.node import Node
+
+
+class G1SwitchNavModeAuto(Node):
+    def __init__(self):
+        super().__init__("g1_switch_nav_mode_auto")
+        self.service_name = self.declare_parameter("service_name", "/hal/switch_nav_mode").value
+        self.mode = int(self.declare_parameter("mode", 2).value)
+        self.transport = str(self.declare_parameter("transport", "sdk").value).lower()
+        self.retry_period_sec = float(self.declare_parameter("retry_period_sec", 2.0).value)
+        self.max_attempts = int(self.declare_parameter("max_attempts", 0).value)
+        self.response_timeout_sec = float(
+            self.declare_parameter("response_timeout_sec", 5.0).value
+        )
+
+        self.client = None
+        self.slam = None
+        if self.transport == "sdk":
+            from a2d_sdk.robot import Slam
+
+            self.slam = Slam()
+        elif self.transport == "ros":
+            from genie_msgs.srv import AGVModeControl
+
+            self.agv_mode_control_type = AGVModeControl
+            self.client = self.create_client(AGVModeControl, self.service_name)
+        else:
+            raise ValueError(f"Unsupported transport: {self.transport}")
+
+        self.attempts = 0
+        self.done = False
+        self.succeeded = False
+        self.in_flight = False
+        self.request_started_ns = None
+        self.timer = self.create_timer(self.retry_period_sec, self.try_switch_mode)
+        self.try_switch_mode()
+
+    def try_switch_mode(self):
+        if self.done:
+            return
+
+        if self.in_flight:
+            elapsed_sec = (
+                self.get_clock().now().nanoseconds - self.request_started_ns
+            ) / 1e9
+            if elapsed_sec < self.response_timeout_sec:
+                return
+            self.get_logger().warning(
+                f"{self.service_name} did not respond within "
+                f"{self.response_timeout_sec:.1f}s; retrying"
+            )
+            self.in_flight = False
+
+        if self.max_attempts > 0 and self.attempts >= self.max_attempts:
+            self.get_logger().error(
+                f"Failed to switch G1 navigation mode after {self.attempts} attempts"
+            )
+            self.done = True
+            return
+
+        if self.transport == "sdk":
+            self.try_switch_mode_sdk()
+            return
+
+        if not self.client.service_is_ready():
+            self.get_logger().info(f"Waiting for {self.service_name} to switch G1 to auto mode")
+            self.client.wait_for_service(timeout_sec=0.1)
+            return
+
+        request = self.agv_mode_control_type.Request()
+        request.header.stamp = self.get_clock().now().to_msg()
+        request.header.frame_id = ""
+        request.mode = self.mode
+
+        self.attempts += 1
+        self.in_flight = True
+        self.request_started_ns = self.get_clock().now().nanoseconds
+        self.get_logger().info(
+            f"Switching G1 navigation mode through {self.service_name}: mode={self.mode}"
+        )
+        future = self.client.call_async(request)
+        future.add_done_callback(self.handle_response)
+
+    def try_switch_mode_sdk(self):
+        self.attempts += 1
+        self.get_logger().info(f"Switching G1 navigation mode through SDK: mode={self.mode}")
+        try:
+            response = self.slam.switch_nav_mode(self.mode)
+        except Exception as exc:
+            self.get_logger().warning(f"G1 SDK mode switch failed: {exc}")
+            return
+        self.handle_error_code(getattr(response, "error_code", response))
+
+    def handle_response(self, future):
+        self.in_flight = False
+        try:
+            response = future.result()
+        except Exception as exc:
+            self.get_logger().warning(f"G1 navigation mode switch failed: {exc}")
+            return
+
+        error_code = getattr(response, "error_code", None)
+        if error_code is None:
+            error_code = getattr(response, "errcode", 0)
+        self.handle_error_code(error_code)
+
+    def handle_error_code(self, error_code):
+        if int(error_code) == 0:
+            self.succeeded = True
+            self.done = True
+            mode_name = {1: "MANUAL", 2: "AUTO"}.get(self.mode, str(self.mode))
+            self.get_logger().info(f"G1 navigation mode is {mode_name}")
+        else:
+            self.get_logger().warning(
+                f"G1 navigation mode switch returned error_code={error_code}; will retry"
+            )
+
+
+def main():
+    rclpy.init()
+    node = G1SwitchNavModeAuto()
+    try:
+        while rclpy.ok() and not node.done:
+            rclpy.spin_once(node, timeout_sec=0.2)
+        return_code = 0 if node.succeeded else 1
+    except KeyboardInterrupt:
+        return_code = 130
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+    # The vendor SlamCore starts non-daemon AORTA threads and exposes no close()
+    # method. ROS resources are already clean at this point, so force the
+    # one-shot helper process to terminate.
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(return_code)
+
+
+if __name__ == "__main__":
+    main()

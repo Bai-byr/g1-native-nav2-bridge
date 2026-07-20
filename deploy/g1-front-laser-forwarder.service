@@ -1,0 +1,15 @@
+[Unit]
+Description=G1 front laser UDP forwarder for ROS Nav2
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/home/neardi/workspace
+ExecStart=/usr/bin/python3 /home/neardi/workspace/g1_front_laser_forwarder.py --target-ip 10.42.0.101 --target-port 45557
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

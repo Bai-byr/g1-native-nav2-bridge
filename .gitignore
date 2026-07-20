@@ -1,0 +1,64 @@
+# ROS 2 / colcon build products
+build/
+install/
+log/
+Log/
+**/build/
+**/install/
+**/log/
+**/Log/
+
+# Generated maps, point clouds, bags and runtime logs
+robot_data/maps/data/
+robot_data/maps/*.pcd
+robot_data/maps/*.pgm
+robot_data/maps/*.png
+robot_data/g1_vendor_map/
+*.bag
+*.db3
+*.mcap
+*.log
+
+# Third-party demo media and vendor documentation; not needed to build
+src/**/doc/*.gif
+src/**/doc/*.pdf
+src/**/documents/*.pdf
+src/**/docs/**/*.pdf
+
+# This repository is the G1 native-map to Nav2 bridge.  The following folders
+# remain locally as historical/third-party code but are intentionally not part
+# of the public G1 repository.
+.devcontainer/
+README.assets/
+livox_driver.sh
+mapping.sh
+makeMergedMap_open3d.py
+localization.sh
+src/agilex_ws/
+src/geographiclib/
+src/livox_ros_driver2/
+src/localization/
+src/mapping/
+src/nav2_bringup/
+src/ndt_omp/
+src/pcd2pgm2/
+src/robot_navigation/config/
+src/robot_navigation/maps/
+src/robot_navigation/src/
+src/robot_navigation/urdf/
+src/robot_navigation/launch/go2_navigation.launch.py
+src/robot_navigation/launch/g1_localization.launch.py
+src/robot_navigation/launch/robot_livox_to_scan.launch.py
+src/robot_navigation/launch/robot_navigation.launch.py
+src/robot_navigation/launch/robot_state_publisher.launch.py
+src/robot_navigation/launch/test_controller.launch.py
+robot_data/config/dwa_controller.yaml
+robot_data/config/go2_navigation.yaml
+robot_data/config/robot_rviz_plugin.yaml
+robot_data/world/
+
+# Editor and OS files
+.DS_Store
+.vscode/
+__pycache__/
+*.py[cod]

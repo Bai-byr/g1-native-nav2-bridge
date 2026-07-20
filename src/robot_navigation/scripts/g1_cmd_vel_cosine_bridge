@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+
+import math
+import os
+import sys
+
+import rclpy
+from geometry_msgs.msg import Twist
+from rclpy.node import Node
+
+
+class G1CmdVelCosineBridge(Node):
+    """Forward Nav2 velocity commands through G1's native Cosine DDS bus."""
+
+    def __init__(self):
+        super().__init__('g1_cmd_vel_bridge')
+        self.input_topic = self.declare_parameter('input_topic', '/cmd_vel').value
+        self.output_topic = self.declare_parameter(
+            'output_topic', '/mbc/wheel_command'
+        ).value
+        self.max_linear_x = float(self.declare_parameter('max_linear_x', 0.20).value)
+        self.max_angular_z = float(self.declare_parameter('max_angular_z', 0.20).value)
+        self.command_rate_hz = float(
+            self.declare_parameter('command_rate_hz', 20.0).value
+        )
+        self.command_timeout_sec = float(
+            self.declare_parameter('command_timeout_sec', 0.25).value
+        )
+
+        from a2d_sdk.robot import RobotDds
+
+        self.robot = RobotDds(wheel_cmd_topic=self.output_topic)
+        self.last_command = Twist()
+        self.last_command_time = self.get_clock().now()
+        self.have_command = False
+
+        self.create_subscription(Twist, self.input_topic, self.command_callback, 10)
+        self.create_timer(
+            1.0 / max(self.command_rate_hz, 1.0), self.publish_command
+        )
+        self.get_logger().info(
+            'G1 cmd_vel Cosine bridge: '
+            f'{self.input_topic} -> {self.output_topic}, '
+            f'max vx {self.max_linear_x:.2f} m/s, '
+            f'max wz {self.max_angular_z:.2f} rad/s'
+        )
+
+    @staticmethod
+    def clamp(value, limit):
+        return max(-abs(limit), min(value, abs(limit)))
+
+    def command_callback(self, message):
+        self.last_command = message
+        self.last_command_time = self.get_clock().now()
+        self.have_command = True
+
+    def publish_command(self):
+        age = (self.get_clock().now() - self.last_command_time).nanoseconds / 1e9
+        if self.have_command and age <= self.command_timeout_sec:
+            linear_x = self.clamp(self.last_command.linear.x, self.max_linear_x)
+            angular_z = self.clamp(self.last_command.angular.z, self.max_angular_z)
+        else:
+            linear_x = 0.0
+            angular_z = 0.0
+
+        self.robot.move_wheel(linear_x, angular_z)
+
+    def stop(self):
+        for _ in range(5):
+            self.robot.move_wheel(0.0, 0.0)
+
+
+def main():
+    rclpy.init()
+    node = G1CmdVelCosineBridge()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.stop()
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+    # Cosine DDS workers are non-daemon threads in the vendor SDK.
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(0)
+
+
+if __name__ == '__main__':
+    main()

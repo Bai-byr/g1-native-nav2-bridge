@@ -48,4 +48,4 @@ rosdep update
 echo
 echo "System dependencies installed."
 echo "Still required: the G1 vendor runtime/GDK, normally at /home/agi/app."
-echo "See docs/G1_NATIVE_MAPPING_AND_NAV2.md before building or running."
+echo "Read README.md before building or running on a real robot."

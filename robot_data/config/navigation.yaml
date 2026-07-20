@@ -23,7 +23,9 @@ amcl:
     resample_interval: 1
     save_pose_rate: 0.5
     sigma_hit: 0.2
-    tf_broadcast: true
+    # G1 native localization plus the static map->odom alignment owns this TF.
+    # Do not let AMCL publish a competing map->odom transform.
+    tf_broadcast: false
     transform_tolerance: 1.0
     update_min_a: 0.2
     update_min_d: 0.25

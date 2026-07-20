@@ -1,90 +1,92 @@
 # G1 Native Nav2 Bridge
 
-将智元 G1 的**原生地图与原生定位**接入 ROS 2 Nav2 的实验性桥接项目。它面向希望在 RViz 中发送目标、观察代价地图或研究 Nav2 规划与控制的开发者，同时保留 G1 厂商系统负责建图、地图管理和重定位。
+[English](README.md) | [中文](README.zh-CN.md)
+
+An experimental ROS 2 bridge that connects the G1's **native map and native localization** to Nav2. It is intended for developers who want to set goals in RViz, inspect costmaps, or study Nav2 planning and control while leaving mapping, map management, and relocalization to the G1 vendor system.
 
 > [!WARNING]
-> 本项目会向真实机器人发送速度指令。仅在急停可用、场地清空且有人监护时测试；首个目标应为前方空旷处的 0.5–1.0 m。它不适用于生产部署，也未经所有 G1 固件版本验证。
+> This project sends velocity commands to a physical robot. Test only with a working emergency stop, a cleared operating area, and a safety observer. Make the first goal a short, unobstructed 0.5–1.0 m movement. This is not production-ready and has not been validated on every G1 firmware version.
 
-## 项目边界
+## Scope
 
-G1 有三种互斥的使用路线。一次运动任务只能选择其中一种，不能由两套系统同时控制底盘或发布同一条定位 TF。
+G1 has three mutually exclusive operating routes. A single motion task must use only one route; two systems must never control the base or publish the same localization TF at once.
 
-| 路线 | 入口 | 适用场景 |
+| Route | Entry point | Best for |
 | --- | --- | --- |
-| G1 原生 Web/HMI | 浏览器 HMI | 日常建图、地图管理、原厂导航验证 |
-| G1 原生 ROS 2/GDK | `/hal/...` 服务或厂商 SDK | 自动化建图、重定位或原厂导航 |
-| 本项目的迁移 Nav2 | ROS 2、Nav2、RViz | RViz 设点、代价地图、规划与避障研究 |
+| G1 native Web/HMI | Browser HMI | Routine mapping, map management, and vendor-navigation checks |
+| G1 native ROS 2/GDK | `/hal/...` services or vendor SDK | Automated mapping, relocalization, and vendor navigation |
+| This Nav2 migration | ROS 2, Nav2, and RViz | RViz goals, costmaps, planning, and obstacle-avoidance research |
 
-本仓库只实现第三条路线；它不重新实现 SLAM：
+This repository implements only the third route; it does not replace SLAM:
 
 ```text
-G1 原生 Web HMI / GDK 建图
+G1 native Web HMI / GDK mapping
               │
               ▼
-         G1 .smap 地图
+          G1 .smap map
               │  generate_g1_smap_nav2_map.py
               ▼
-    Nav2 map.pgm + map.yaml
+      Nav2 map.pgm + map.yaml
 
-G1 原生定位 ─────────────► /odom 与 odom → base_link
-G1 前置激光（UDP）────────► /scan
-Nav2 /cmd_vel ───────────► G1 底盘速度接口
+G1 native localization ───────► /odom and odom → base_link
+G1 front lidar (UDP) ─────────► /scan
+Nav2 /cmd_vel ────────────────► G1 base velocity interface
 ```
 
-本仓库包含 `.smap` 到 Nav2 栅格地图的转换工具、G1 位置/激光/速度桥接节点，以及 Nav2 启动配置。它不包含 G1 厂商 GDK、固件、场地地图、标定数据或激光转发程序；也不使用 Livox、FAST-LIO、PCD 建图或 AMCL 作为定位来源。
+The repository provides an `.smap`-to-Nav2 map converter, G1 pose/lidar/velocity bridge nodes, and Nav2 launch configuration. It does not provide the G1 vendor GDK, firmware, site maps, calibration data, or the lidar-forwarding program. It does not use Livox, FAST-LIO, PCD mapping, or AMCL as its localization source.
 
-完整的 Web、原生 ROS 2 和 Nav2 三条路线说明见 [G1 原生 Web / ROS 2 / Nav2 操作指南](docs/G1_原生Web_ROS2_Nav2操作指南.md)。
+For the full three-route operating manual, see the [Chinese G1 Web / ROS 2 / Nav2 guide](docs/G1_原生Web_ROS2_Nav2操作指南.md).
 
-## 安全与互斥规则
+## Safety and exclusivity rules
 
-- G1 Web 正在建图时，不要调用原生 ROS 2 的 `mapping_control`，也不要启动 Nav2。
-- G1 原生 Web 或原生 ROS 2 正在导航时，不要启动本项目的 `navigation.sh`。
-- Nav2 运行期间，只通过 RViz 的 **Nav2 Goal** 下发目标；不要同时从 Web/HMI 或 `/hal/nav/...` 下发原生导航目标。
-- 不要同时启动其他定位器来发布 `map → odom`；本项目使用 G1 原生定位和固定地图对齐。
-- 前置激光约覆盖 270°，机器人后方有感知盲区。避免自动倒车，或另行增加后方感知。
+- Do not call native ROS 2 `mapping_control` or start Nav2 while G1 Web mapping is active.
+- Do not run `navigation.sh` while native Web/HMI or native ROS 2 navigation is active.
+- While Nav2 is running, send goals only through **Nav2 Goal** in RViz; do not send native goals through Web/HMI or `/hal/nav/...`.
+- Do not run another localization system that publishes `map → odom`; this project uses G1 native localization with a fixed map alignment.
+- The front lidar covers about 270°, leaving a rear blind spot. Avoid autonomous reversing unless rear sensing is added.
 
-## 环境要求
+## Requirements
 
-- 智元 G1，且原生 `robot-service`、地图与重定位功能可用；
-- 与当前固件匹配的 G1 运行时/GDK（通常位于 `/home/agi/app`）；
-- Ubuntu 22.04 与 ROS 2 Humble；
-- 可安全控制机器人，并准备好急停。
+- A G1 with native `robot-service`, map management, and relocalization working;
+- A G1 runtime/GDK matching the installed firmware (commonly `/home/agi/app`);
+- Ubuntu 22.04 and ROS 2 Humble;
+- Safe physical access to the robot and a working emergency stop.
 
-`genie_msgs` 与 `a2d_sdk` 由厂商运行时提供，不能由本仓库或 `rosdep` 安装。不要从未知来源复制 GDK 二进制。
+`genie_msgs` and `a2d_sdk` are supplied by the vendor runtime; they cannot be installed by this repository or `rosdep`. Do not copy GDK binaries from an unknown source.
 
-## 安装与构建
+## Install and build
 
-在 G1 的 Ubuntu 主机（或具有匹配 GDK 的 Ubuntu 22.04 主机）执行：
+Run the following on the G1 Ubuntu host, or on an Ubuntu 22.04 host with a compatible GDK:
 
 ```bash
 git clone https://github.com/Bai-byr/g1-native-nav2-bridge.git
 cd g1-native-nav2-bridge
 
-# 首次安装依赖；会请求 sudo 权限
+# First-time dependency installation; this requests sudo privileges.
 ./env_install.sh --yes
 
-# 编译工作空间
+# Build the workspace.
 ./scripts/build.sh
 
-# 加载 ROS、G1 运行时和本项目环境，并检查结果
+# Load ROS, the G1 runtime, and this workspace; then inspect the result.
 source scripts/ros_env.sh
 ./scripts/doctor.sh
 ```
 
-若 G1 运行时不在默认位置，在每个 ROS 2 终端先设置：
+If the G1 runtime is not in the default location, set it in every ROS 2 terminal:
 
 ```bash
 export G1_APP_ROOT=/path/to/g1/app
 source scripts/ros_env.sh
 ```
 
-`doctor.sh` 应能列出 `robot_navigation`、`nav2_bringup`、`robot_state_publisher`。若提示找不到 `robot_navigation`，重新执行 `./scripts/build.sh` 后再次 `source scripts/ros_env.sh`。
+`doctor.sh` should list `robot_navigation`, `nav2_bringup`, and `robot_state_publisher`. If `robot_navigation` is missing, rerun `./scripts/build.sh` and source `scripts/ros_env.sh` again.
 
-## 使用 G1 原生系统建图并生成 Nav2 地图
+## Create a Nav2 map from a G1 native map
 
-1. 在 G1 Web HMI 或厂商 GDK 中切到手动模式，创建并保存地图。建图时应低速行驶、先做小闭环再逐步扩展；完成后在原生系统确认重定位正常。
-2. 将导出的 `.smap` 文件放入本机临时目录，例如 `robot_data/g1_vendor_map/f1.smap`。该目录已被 Git 忽略；**不要提交场地地图**。
-3. 转换为 Nav2 栅格地图：
+1. Use G1 Web HMI or the vendor GDK in manual mode to create and save a map. Drive slowly, make small loops before expanding coverage, and confirm native relocalization works when finished.
+2. Export the `.smap` file to a local temporary path, for example `robot_data/g1_vendor_map/f1.smap`. This directory is ignored by Git; **do not commit site maps**.
+3. Convert it to a Nav2 occupancy map:
 
 ```bash
 python3 scripts/generate_g1_smap_nav2_map.py \
@@ -93,45 +95,45 @@ python3 scripts/generate_g1_smap_nav2_map.py \
   --min-component-cells 6
 ```
 
-4. 根据命令输出的 `resolution` 与 `origin=(min_x, min_y)`，更新 `robot_data/maps/map.yaml`：
+4. Use the command output to update `robot_data/maps/map.yaml`:
 
 ```yaml
 image: map.pgm
-resolution: <转换命令输出的 resolution>
-origin: [<转换命令输出的 min_x>, <转换命令输出的 min_y>, 0.0]
+resolution: <resolution printed by the converter>
+origin: [<min_x printed by the converter>, <min_y printed by the converter>, 0.0]
 ```
 
-转换工具仅生成 `map.pgm`；`map.yaml` 的分辨率和原点必须与对应 `.smap` 一致。它会移除小于 6 个栅格的孤立点簇，避免过度滤除墙体和固定障碍。
+The converter produces only `map.pgm`; `map.yaml` must use the matching resolution and origin. It removes isolated point clusters smaller than six cells to avoid over-filtering walls and fixed obstacles.
 
-## 使用迁移 Nav2 导航
+## Run the Nav2 migration
 
-### 1. 启动前检查
+### 1. Pre-flight check
 
-在启动 Nav2 前，确认：
+Before starting Nav2, verify that:
 
-1. G1 已在当前 `.smap` 对应的原生地图上完成重定位，位置置信度和朝向正确；
-2. 原生 Web/HMI 和原生 ROS 2 没有正在执行导航任务；
-3. 上一次 Nav2 实例已停止，机器人周围无人员或障碍；
-4. 前置激光转发服务已运行，并会把激光数据发送到本项目监听的 UDP 端口 `45557`。
+1. G1 has relocalized on the native map corresponding to the `.smap`, with a correct pose and confidence;
+2. no native Web/HMI or native ROS 2 navigation task is active;
+3. the previous Nav2 process has stopped and the area around the robot is clear;
+4. a front-lidar forwarder is running and sends data to this project's UDP port `45557`.
 
-仓库中的 [`deploy/g1-front-laser-forwarder.service`](deploy/g1-front-laser-forwarder.service) 是针对已部署的 G1 内置端转发程序的**示例服务文件**。其中的 `ExecStart`、目标 IP 和工作目录都必须按实际机器人网络与转发程序位置修改；转发程序本身不在本仓库中。
+[`deploy/g1-front-laser-forwarder.service`](deploy/g1-front-laser-forwarder.service) is an **example** systemd unit for an already deployed forwarder. Its `ExecStart`, target IP, and working directory must be adapted to the target robot. The forwarding program itself is not included in this repository.
 
-### 2. 启动 Nav2
+### 2. Start Nav2
 
 ```bash
 source scripts/ros_env.sh
 ./navigation.sh
 ```
 
-启动过程会：
+Startup will:
 
-1. 将 G1 切换为允许外部控制的 `MANUAL`（`mode=1`）模式；
-2. 将原生位置桥接为 `/odom` 和 `odom → base_link`；
-3. 接收前置激光 UDP 数据并发布 `/scan`；
-4. 发布固定 `map → odom`，启动 Nav2；
-5. 将 Nav2 的 `/cmd_vel` 转发到 G1 底盘（默认最大线速度和角速度均为 `0.20`）。
+1. switch G1 to external-control `MANUAL` mode (`mode=1`);
+2. bridge native pose to `/odom` and `odom → base_link`;
+3. receive front-lidar UDP packets and publish `/scan`;
+4. publish a static `map → odom` transform and start Nav2;
+5. forward Nav2 `/cmd_vel` to the G1 base (default linear and angular limits: `0.20`).
 
-在另一个终端检查传感器和里程计：
+In another terminal, validate sensor and odometry data:
 
 ```bash
 cd g1-native-nav2-bridge
@@ -140,20 +142,20 @@ ros2 topic echo /scan --once
 ros2 topic echo /odom --once
 ```
 
-### 3. 在 RViz 发送目标
+### 3. Send a goal in RViz
 
 ```bash
 source scripts/ros_env.sh
 rviz2 -d robot_xj_project.rviz
 ```
 
-将固定坐标系设为 `map`。确认地图、机器人模型、TF 与 `LaserScan` 对齐后，使用 **Nav2 Goal** 发送前方空旷处的短距离目标。不要使用 `2D Pose Estimate` 覆盖 G1 原生定位。
+Set the fixed frame to `map`. After the map, robot model, TF, and `LaserScan` align, use **Nav2 Goal** to send a short goal in front of the robot. Do not use `2D Pose Estimate` to overwrite native G1 localization.
 
-### 4. 停止并恢复原生控制
+### 4. Stop and restore native control
 
-1. 在运行 `navigation.sh` 的终端按 `Ctrl-C`，关闭 RViz，确认机器人静止；
-2. 停止激光转发服务（若由 systemd 启动）；
-3. 重新加载环境，并切回 G1 原生 `AUTO`（`mode=2`）模式：
+1. Press `Ctrl-C` in the `navigation.sh` terminal, close RViz, and verify the robot has stopped.
+2. Stop the lidar-forwarder service if it was started through systemd.
+3. Reload the environment and switch G1 back to native `AUTO` mode (`mode=2`):
 
 ```bash
 source scripts/ros_env.sh
@@ -162,15 +164,15 @@ ros2 service call /hal/switch_nav_mode \
   "{header: {stamp: {sec: 0, nanosec: 0}, frame_id: ''}, mode: 2}"
 ```
 
-若原生界面仍无法控制底盘，不要反复重启 Nav2；先确认机器人静止，必要时重启 G1 并验证原生手动控制。
+If the native interface still cannot control the base, do not repeatedly restart Nav2. Verify that the robot is stationary; if needed, restart G1 and first verify native manual control.
 
-## 常见问题
+## Troubleshooting
 
-| 现象 | 检查方向 |
+| Symptom | Check first |
 | --- | --- |
-| 找不到 `genie_msgs` 或 `a2d_sdk` | 确认 G1 GDK 与当前固件匹配，设置 `G1_APP_ROOT` 后重新 `source scripts/ros_env.sh`。 |
-| 没有 `/scan` | 检查内置端激光转发程序、UDP 端口 `45557`、目标 IP 和机器人网络。 |
-| Nav2 无法加载地图 | 确认 `map.pgm` 存在，且 `map.yaml` 的 `image`、`resolution`、`origin` 与 `.smap` 输出一致。 |
-| 地图、机器人或激光错位 | 停止 Nav2，在 G1 原生系统重新定位；检查 `map_to_odom_x`、`map_to_odom_y`、`map_to_odom_yaw`。 |
-| G1 自带界面无法控制底盘 | Nav2 可能仍处于 `MANUAL`（`mode=1`）。停止 Nav2 后调用 `switch_nav_mode` 切回 `mode=2`；必要时重启 G1。 |
-| 避障效果不理想 | 在 RViz 检查 `/scan`、`laser` TF、局部代价地图、速度限制与机器人 footprint；后方盲区不适合倒车。 |
+| `genie_msgs` or `a2d_sdk` is missing | Confirm a firmware-matched G1 GDK, set `G1_APP_ROOT`, and source `scripts/ros_env.sh` again. |
+| No `/scan` data | Check the internal lidar forwarder, UDP port `45557`, target IP, and robot network. |
+| Nav2 cannot load the map | Confirm `map.pgm` exists and that `map.yaml` matches the `.smap` resolution and origin. |
+| Map, robot, or lidar are misaligned | Stop Nav2, relocalize in the G1 native system, and check `map_to_odom_x`, `map_to_odom_y`, and `map_to_odom_yaw`. |
+| G1 native UI cannot control the base | Nav2 may have left the robot in `MANUAL` (`mode=1`). Stop Nav2, switch to `mode=2`, and restart G1 if necessary. |
+| Poor obstacle avoidance | Inspect `/scan`, `laser` TF, the local costmap, speed limits, footprint, and the rear blind spot in RViz. |

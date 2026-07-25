@@ -1,0 +1,332 @@
+#!/usr/bin/env python3
+
+import argparse
+import math
+import os
+import sys
+import time
+from pathlib import Path
+
+import rclpy
+from action_msgs.msg import GoalStatus
+from nav2_msgs.action import NavigateToPose
+from rclpy.action import ActionClient
+from rclpy.node import Node
+from rclpy.signals import SignalHandlerOptions
+
+
+EXIT_SUCCEEDED = 0
+EXIT_ABORTED = 2
+EXIT_CANCELED = 3
+EXIT_REJECTED = 4
+EXIT_SERVER_UNAVAILABLE = 5
+EXIT_TIMED_OUT = 6
+EXIT_INVALID_MAP_GOAL = 7
+EXIT_INTERRUPTED = 130
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(
+        description=(
+            "Send one map-frame goal to Nav2 and wait for the navigation result."
+        )
+    )
+    parser.add_argument("x", type=float, help="Goal X coordinate in metres")
+    parser.add_argument("y", type=float, help="Goal Y coordinate in metres")
+    parser.add_argument(
+        "yaw_deg",
+        type=float,
+        nargs="?",
+        default=0.0,
+        help="Goal heading in degrees (default: 0)",
+    )
+    parser.add_argument(
+        "--frame-id",
+        default="map",
+        help="Goal coordinate frame (default: map)",
+    )
+    parser.add_argument(
+        "--action-name",
+        default="/navigate_to_pose",
+        help="NavigateToPose action name (default: /navigate_to_pose)",
+    )
+    parser.add_argument(
+        "--server-timeout",
+        type=float,
+        default=30.0,
+        help="Seconds to wait for Nav2 (default: 30)",
+    )
+    parser.add_argument(
+        "--navigation-timeout",
+        type=float,
+        default=0.0,
+        help="Cancel after this many seconds; 0 disables the timeout (default: 0)",
+    )
+    parser.add_argument(
+        "--feedback-interval",
+        type=float,
+        default=1.0,
+        help="Minimum seconds between feedback lines (default: 1)",
+    )
+    parser.add_argument(
+        "--map-yaml",
+        type=Path,
+        help="Map YAML used for bounds and static-cell checks",
+    )
+    parser.add_argument(
+        "--skip-map-check",
+        action="store_true",
+        help="Send the goal without checking map bounds or the static map cell",
+    )
+    args = parser.parse_args(argv)
+
+    finite_values = {
+        "x": args.x,
+        "y": args.y,
+        "yaw_deg": args.yaw_deg,
+        "server_timeout": args.server_timeout,
+        "navigation_timeout": args.navigation_timeout,
+        "feedback_interval": args.feedback_interval,
+    }
+    invalid = [
+        name for name, value in finite_values.items() if not math.isfinite(value)
+    ]
+    if invalid:
+        parser.error(f"{', '.join(invalid)} must be finite")
+    if args.server_timeout <= 0.0:
+        parser.error("--server-timeout must be greater than zero")
+    if args.navigation_timeout < 0.0:
+        parser.error("--navigation-timeout cannot be negative")
+    if args.feedback_interval < 0.0:
+        parser.error("--feedback-interval cannot be negative")
+    if not args.frame_id.strip():
+        parser.error("--frame-id cannot be empty")
+    if not args.action_name.strip():
+        parser.error("--action-name cannot be empty")
+    return args
+
+
+class NavigateToPoseClient(Node):
+    def __init__(self, args):
+        super().__init__("g1_navigate_to_pose")
+        self.args = args
+        self.client = ActionClient(self, NavigateToPose, args.action_name)
+        self.goal_handle = None
+        self.result_future = None
+        self.last_feedback_time = 0.0
+
+    def find_project_root(self):
+        candidates = []
+        if os.environ.get("ROBOT_XJ_HOME"):
+            candidates.append(Path(os.environ["ROBOT_XJ_HOME"]))
+        candidates.extend(
+            [
+                Path(__file__).resolve().parents[3],
+                Path.cwd(),
+            ]
+        )
+        for candidate in candidates:
+            if (candidate / "scripts" / "generate_map_coordinate_reference.py").is_file():
+                return candidate.resolve()
+        return candidates[0].resolve()
+
+    def check_goal_against_static_map(self):
+        if self.args.skip_map_check:
+            self.get_logger().warning("Static map bounds check was skipped")
+            return True
+
+        project_root = self.find_project_root()
+        map_yaml = self.args.map_yaml
+        if map_yaml is None:
+            map_yaml = project_root / "robot_data" / "maps" / "map.yaml"
+        else:
+            map_yaml = map_yaml.expanduser().resolve()
+
+        tools_dir = project_root / "scripts"
+        if str(tools_dir) not in sys.path:
+            sys.path.insert(0, str(tools_dir))
+        try:
+            from generate_map_coordinate_reference import (
+                axis_aligned_bounds,
+                classify_pixel,
+                load_map,
+                world_to_pixel,
+            )
+
+            map_data = load_map(map_yaml)
+        except Exception as exc:
+            self.get_logger().warning(
+                f"Could not read {map_yaml} for a static map check: {exc}. "
+                "Nav2 will perform the final goal validation."
+            )
+            return True
+
+        x_min, x_max, y_min, y_max = axis_aligned_bounds(map_data)
+        self.get_logger().info(
+            f"Map outer bounds: X=[{x_min:.3f}, {x_max:.3f}) m, "
+            f"Y=[{y_min:.3f}, {y_max:.3f}) m"
+        )
+        reference_path = map_yaml.parent / "map_coordinate_reference.svg"
+        if reference_path.is_file():
+            self.get_logger().info(f"Coordinate reference: {reference_path}")
+        else:
+            self.get_logger().info(
+                "Run ./map_coordinate_reference.sh to generate the annotated map"
+            )
+
+        pixel = world_to_pixel(map_data, self.args.x, self.args.y)
+        if pixel is None:
+            self.get_logger().error(
+                f"Goal ({self.args.x:.3f}, {self.args.y:.3f}) is outside "
+                "the map raster bounds; goal was not sent"
+            )
+            return False
+
+        state = classify_pixel(map_data, *pixel)
+        if state != "free":
+            self.get_logger().error(
+                f"Goal ({self.args.x:.3f}, {self.args.y:.3f}) is {state} "
+                f"in the static map at pixel {pixel}; goal was not sent"
+            )
+            return False
+
+        self.get_logger().info(
+            f"Static map check: goal pixel={pixel}, state=free. "
+            "Nav2 still decides reachability using its footprint and costmaps."
+        )
+        return True
+
+    def feedback_callback(self, message):
+        now = time.monotonic()
+        if now - self.last_feedback_time < self.args.feedback_interval:
+            return
+        self.last_feedback_time = now
+
+        feedback = message.feedback
+        navigation_time = (
+            feedback.navigation_time.sec
+            + feedback.navigation_time.nanosec / 1_000_000_000.0
+        )
+        self.get_logger().info(
+            f"Navigating: remaining={feedback.distance_remaining:.2f} m, "
+            f"elapsed={navigation_time:.1f} s, "
+            f"recoveries={feedback.number_of_recoveries}"
+        )
+
+    def cancel_goal(self):
+        if self.goal_handle is None:
+            return
+        self.get_logger().warning("Canceling the active navigation goal...")
+        if not rclpy.ok():
+            return
+        cancel_future = self.goal_handle.cancel_goal_async()
+        rclpy.spin_until_future_complete(self, cancel_future, timeout_sec=3.0)
+        if cancel_future.done() and cancel_future.result() is not None:
+            if cancel_future.result().goals_canceling:
+                self.get_logger().info("Navigation goal cancellation accepted")
+                if self.result_future is not None:
+                    rclpy.spin_until_future_complete(
+                        self, self.result_future, timeout_sec=3.0
+                    )
+            else:
+                self.get_logger().warning("Nav2 did not accept goal cancellation")
+
+    def navigate(self):
+        if not self.check_goal_against_static_map():
+            return EXIT_INVALID_MAP_GOAL
+
+        self.get_logger().info(
+            f"Waiting for Nav2 action server {self.args.action_name} "
+            f"(timeout {self.args.server_timeout:.1f} s)..."
+        )
+        if not self.client.wait_for_server(timeout_sec=self.args.server_timeout):
+            self.get_logger().error(
+                "Nav2 action server is unavailable. Start ./navigation.sh first."
+            )
+            return EXIT_SERVER_UNAVAILABLE
+
+        goal = NavigateToPose.Goal()
+        goal.pose.header.stamp = self.get_clock().now().to_msg()
+        goal.pose.header.frame_id = self.args.frame_id
+        goal.pose.pose.position.x = self.args.x
+        goal.pose.pose.position.y = self.args.y
+        yaw_rad = math.radians(self.args.yaw_deg)
+        goal.pose.pose.orientation.z = math.sin(yaw_rad * 0.5)
+        goal.pose.pose.orientation.w = math.cos(yaw_rad * 0.5)
+
+        self.get_logger().info(
+            f"Sending goal: frame={self.args.frame_id}, "
+            f"x={self.args.x:.3f} m, y={self.args.y:.3f} m, "
+            f"yaw={self.args.yaw_deg:.1f} deg"
+        )
+        send_future = self.client.send_goal_async(
+            goal, feedback_callback=self.feedback_callback
+        )
+        rclpy.spin_until_future_complete(self, send_future)
+        if send_future.exception() is not None:
+            self.get_logger().error(
+                f"Failed to send navigation goal: {send_future.exception()}"
+            )
+            return EXIT_REJECTED
+
+        self.goal_handle = send_future.result()
+        if self.goal_handle is None or not self.goal_handle.accepted:
+            self.get_logger().error("Nav2 rejected the navigation goal")
+            return EXIT_REJECTED
+
+        self.get_logger().info("Navigation goal accepted")
+        result_future = self.goal_handle.get_result_async()
+        self.result_future = result_future
+        timeout = self.args.navigation_timeout or None
+        rclpy.spin_until_future_complete(self, result_future, timeout_sec=timeout)
+
+        if not result_future.done():
+            self.get_logger().error(
+                f"Navigation timed out after {self.args.navigation_timeout:.1f} s"
+            )
+            self.cancel_goal()
+            return EXIT_TIMED_OUT
+        if result_future.exception() is not None:
+            self.get_logger().error(
+                f"Failed while waiting for navigation result: {result_future.exception()}"
+            )
+            return EXIT_ABORTED
+
+        status = result_future.result().status
+        if status == GoalStatus.STATUS_SUCCEEDED:
+            self.get_logger().info("Navigation succeeded")
+            return EXIT_SUCCEEDED
+        if status == GoalStatus.STATUS_CANCELED:
+            self.get_logger().warning("Navigation was canceled")
+            return EXIT_CANCELED
+
+        status_name = {
+            GoalStatus.STATUS_ABORTED: "aborted",
+            GoalStatus.STATUS_UNKNOWN: "unknown",
+        }.get(status, f"status {status}")
+        self.get_logger().error(f"Navigation failed: {status_name}")
+        return EXIT_ABORTED
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    # Keep the ROS context alive on SIGINT so the active goal can be canceled
+    # before the process shuts down.
+    rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
+    node = NavigateToPoseClient(args)
+    exit_code = EXIT_ABORTED
+    try:
+        exit_code = node.navigate()
+    except KeyboardInterrupt:
+        node.get_logger().warning("Interrupted by user")
+        node.cancel_goal()
+        exit_code = EXIT_INTERRUPTED
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+    return exit_code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -8,6 +8,7 @@ find_package(ament_cmake REQUIRED)
 install(PROGRAMS
   scripts/g1_cmd_vel_cosine_bridge
   scripts/g1_front_laser_udp_scan_node
+  scripts/g1_navigate_to_pose
   scripts/g1_position_to_odom_node
   scripts/g1_switch_nav_mode_auto
   DESTINATION lib/${PROJECT_NAME}

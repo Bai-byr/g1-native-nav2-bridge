@@ -6,12 +6,16 @@ ROS_DISTRO="${ROS_DISTRO:-humble}"
 
 if [[ -f "/opt/ros/$ROS_DISTRO/setup.bash" ]]; then
   # shellcheck disable=SC1090
+  set +u
   source "/opt/ros/$ROS_DISTRO/setup.bash"
+  set -u
 fi
 
 if [[ -f "$ROOT_DIR/install/setup.bash" ]]; then
   # shellcheck disable=SC1091
+  set +u
   source "$ROOT_DIR/install/setup.bash"
+  set -u
 fi
 
 echo "ROS_DISTRO=${ROS_DISTRO}"

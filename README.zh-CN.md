@@ -8,7 +8,16 @@
 > [坐标导航中文 README](README.coordinate-navigation.zh-CN.md) 或
 > [英文 README](README.coordinate-navigation.md)。
 
-![G1 Nav2 地图坐标参考图](docs/assets/g1_coordinate_navigation_demo.png)
+## Demo：G1 原生导航与迁移 Nav2 对比
+
+| G1 原生导航 | 迁移后的 ROS 2 Nav2 |
+| :---: | :---: |
+| ![G1 原生导航](docs/assets/g1_native_navigation_demo.png) | ![迁移后的 G1 Nav2 RViz 导航](docs/assets/g1_nav2_rviz_demo.png) |
+
+左图是 G1 原生导航界面与路径，右图是本项目迁移 Nav2 的实机
+`NavigateToPose` 过程：地图、TF、前置激光、全局规划器、控制器、代价地图和
+Navigation 2 反馈均处于工作状态。该次导航随后由日志确认
+`Goal succeeded`。
 
 将智元 G1 的**原生地图与原生定位**接入 ROS 2 Nav2 的实验性桥接项目。它面向希望在 RViz 中发送目标、观察代价地图或研究 Nav2 规划与控制的开发者，同时保留 G1 厂商系统负责建图、地图管理和重定位。
 

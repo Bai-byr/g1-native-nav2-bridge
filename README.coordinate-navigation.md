@@ -15,6 +15,18 @@ avoidance.
 > of the robot at low speed. This is experimental software, not a production
 > safety system.
 
+## Demo: native G1 navigation vs migrated Nav2
+
+| G1 native navigation | Migrated ROS 2 Nav2 |
+| :---: | :---: |
+| ![G1 native navigation](docs/assets/g1_native_navigation_demo.png) | ![Migrated G1 Nav2 navigation in RViz](docs/assets/g1_nav2_rviz_demo.png) |
+
+The left image shows the native G1 navigation interface and route. The right
+image was captured during a physical `NavigateToPose` run of this project. It
+shows the migrated map, TF, front lidar, global planner, controller, costmaps,
+and live Navigation 2 feedback. The navigation log later reported
+`Goal succeeded`.
+
 ## Demo: map-coordinate reference
 
 ![G1 Nav2 map-coordinate reference](docs/assets/g1_coordinate_navigation_demo.png)

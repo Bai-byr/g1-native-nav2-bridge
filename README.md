@@ -9,7 +9,16 @@
 > [full coordinate-navigation README](README.coordinate-navigation.md) or the
 > [Chinese version](README.coordinate-navigation.zh-CN.md).
 
-![G1 Nav2 map-coordinate reference](docs/assets/g1_coordinate_navigation_demo.png)
+## Demo: native G1 navigation vs migrated Nav2
+
+| G1 native navigation | Migrated ROS 2 Nav2 |
+| :---: | :---: |
+| ![G1 native navigation](docs/assets/g1_native_navigation_demo.png) | ![Migrated G1 Nav2 navigation in RViz](docs/assets/g1_nav2_rviz_demo.png) |
+
+The left image shows the original G1 navigation interface and route. The right
+image was captured during a physical `NavigateToPose` run of this migration:
+the map, TF, front lidar, global planner, controller, costmaps, and Navigation
+2 feedback were active. The run later completed with `Goal succeeded`.
 
 An experimental ROS 2 bridge that connects the G1's **native map and native localization** to Nav2. It is intended for developers who want to set goals in RViz, inspect costmaps, or study Nav2 planning and control while leaving mapping, map management, and relocalization to the G1 vendor system.
 

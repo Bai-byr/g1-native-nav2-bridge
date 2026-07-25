@@ -12,17 +12,6 @@
 > 时测试。第一次运动应选择机器人前方约 `0.4～0.5 m` 的空旷目标，并保持
 > 低速。请勿将本实验代码直接用于无人监管或生产环境。
 
-## Demo：G1 原生导航与迁移 Nav2 对比
-
-| G1 原生导航 | 迁移后的 ROS 2 Nav2 |
-| :---: | :---: |
-| ![G1 原生导航](docs/assets/g1_native_navigation_demo.png) | ![迁移后的 G1 Nav2 RViz 导航](docs/assets/g1_nav2_rviz_demo.png) |
-
-左图是 G1 原生导航界面与路径，右图是本项目迁移 Nav2 的实机
-`NavigateToPose` 过程，展示了迁移后的地图、TF、前置激光、全局规划器、
-控制器、代价地图和实时 Navigation 2 反馈。该次导航随后由日志确认
-`Goal succeeded`。
-
 ## Demo：地图坐标参考图
 
 ![G1 Nav2 地图坐标参考图](docs/assets/g1_coordinate_navigation_demo.png)

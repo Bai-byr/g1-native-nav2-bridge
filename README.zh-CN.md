@@ -2,6 +2,14 @@
 
 [English](README.md) | [中文](README.zh-CN.md)
 
+> [!IMPORTANT]
+> 当前是 **坐标导航分支**。该分支新增带网格的地图坐标参考图、静态目标检查，
+> 并支持不依赖 RViz 的命令行 `NavigateToPose` 导航。完整说明请阅读
+> [坐标导航中文 README](README.coordinate-navigation.zh-CN.md) 或
+> [英文 README](README.coordinate-navigation.md)。
+
+![G1 Nav2 地图坐标参考图](docs/assets/g1_coordinate_navigation_demo.png)
+
 将智元 G1 的**原生地图与原生定位**接入 ROS 2 Nav2 的实验性桥接项目。它面向希望在 RViz 中发送目标、观察代价地图或研究 Nav2 规划与控制的开发者，同时保留 G1 厂商系统负责建图、地图管理和重定位。
 
 > [!WARNING]

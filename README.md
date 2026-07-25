@@ -2,6 +2,15 @@
 
 [English](README.md) | [中文](README.zh-CN.md)
 
+> [!IMPORTANT]
+> You are viewing the **coordinate-navigation branch**. It adds an annotated
+> map-coordinate reference, static goal validation, and command-line
+> `NavigateToPose` operation without requiring RViz. Read the
+> [full coordinate-navigation README](README.coordinate-navigation.md) or the
+> [Chinese version](README.coordinate-navigation.zh-CN.md).
+
+![G1 Nav2 map-coordinate reference](docs/assets/g1_coordinate_navigation_demo.png)
+
 An experimental ROS 2 bridge that connects the G1's **native map and native localization** to Nav2. It is intended for developers who want to set goals in RViz, inspect costmaps, or study Nav2 planning and control while leaving mapping, map management, and relocalization to the G1 vendor system.
 
 > [!WARNING]
